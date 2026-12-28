@@ -7,3 +7,8 @@ __pycache__/
 
 # Log files
 *.log
+
+# Data files
+data/exercises/russian_listening/audio
+# User exercise settings (TASK12)
+data/config.json
