@@ -2,16 +2,15 @@ import datetime
 import os
 import random
 import sys
-from typing import List, Any, Optional
+from typing import List, Any, Optional, Set
 import pygame
 
 from core.exercise import Exercise
 from core.events import translate
 from core.picker import RoundRobinStrategy
 from core.progress_logger import ProgressLogger
-from core.registry import build, catalog_keys
-from core.settings_ui import (SETTINGS_LABELS, apply_row_click, enabled_keys,
-                              new_settings_state)
+from core.registry import build
+from core.settings_ui import Settings
 
 
 class GameManager:
@@ -68,14 +67,9 @@ class GameManager:
         self.SETTINGS_BUTTON_X = 325  # bottom-center, between Exit and Next
         self.SETTINGS_BUTTON_Y = 530
 
-        # Settings screen (TASK12): exercise enable/disable toggles
+        # Settings screen (TASK12): delegated to the Settings module
         self.config_path: Optional[str] = None  # None -> config module default
-        self.settings_open = False
-        self.settings_keys = catalog_keys()
-        self.settings_state = {key: True for key in self.settings_keys}
-        self.SETTINGS_ROW_HEIGHT = 28
-        self.SETTINGS_ROW_Y = 60
-        self.SETTINGS_DONE_RECT = pygame.Rect(620, 20, 150, 40)  # top-right
+        self.settings = Settings(on_change=self._apply_exercise_selection)
 
     def next_question(self):
         """Generate the next question."""
@@ -211,8 +205,8 @@ class GameManager:
         self.screen.fill((255, 255, 255))
 
         # Settings screen takes over the whole frame (TASK12)
-        if self.settings_open:
-            self._render_settings_screen()
+        if self.settings.is_open:
+            self.settings.render(self.screen, self.fonts)
             return
 
         # Check for endgame state
@@ -270,13 +264,9 @@ class GameManager:
                 self.logger.log_warning(f"unrecognized input: {event}")
             return False
 
-        if self.settings_open:
+        if self.settings.is_open:
             # Settings screen owns all input while it is open (TASK12)
-            if normalized[0] == "click":
-                return self._handle_settings_click(normalized[1], normalized[2])
-            if normalized[0] == "confirm":
-                return self._close_settings()
-            return False
+            return self.settings.handle(normalized)
 
         if normalized[0] == "click":
             return self._handle_click(normalized[1], normalized[2])
@@ -339,82 +329,15 @@ class GameManager:
     # ------------------------------------------------------------------
 
     def open_settings(self) -> None:
-        """Open the settings screen with the current toggle state."""
-        from core import exercise_config
-        path = self.config_path or exercise_config.DEFAULT_CONFIG_PATH
-        saved = exercise_config.load(path) if os.path.exists(path) else None
-        self.settings_state = new_settings_state(self.settings_keys, saved)
-        self.settings_open = True
+        """Open the settings screen (delegated to the Settings module)."""
+        self.settings.config_path = self.config_path
+        self.settings.open()
 
-    def close_settings(self) -> None:
-        """Save the current toggles, rebuild the exercise list and close."""
-        from core import exercise_config
-        from core.registry import build
-        path = self.config_path or exercise_config.DEFAULT_CONFIG_PATH
-        enabled = enabled_keys(self.settings_state)
-        exercise_config.save(enabled, path)
-        if not enabled:
-            # Keep settings open: an empty exercise list has nothing to play
-            return
-        # Apply the new selection to the running session immediately
+    def _apply_exercise_selection(self, enabled: Set[str]) -> None:
+        """on_change callback: rebuild the exercise list from the toggles."""
         self.exercises = build(enabled)
-        self.settings_open = False
         if not self.guess_made:
             self.next_question()
-
-
-    def _close_settings(self) -> bool:
-        self.close_settings()
-        return True
-
-    def _settings_done_click_pos(self):
-        """Center of the Done button, for tests driving clicks."""
-        rect = self.SETTINGS_DONE_RECT
-        return (rect.centerx, rect.centery)
-
-    def _settings_row_rect(self, row: int) -> pygame.Rect:
-        """The clickable rect of one settings row."""
-        return pygame.Rect(100, self.SETTINGS_ROW_Y + row * self.SETTINGS_ROW_HEIGHT,
-                           600, self.SETTINGS_ROW_HEIGHT)
-
-    def _settings_row_for_click(self, mouse_x: int, mouse_y: int) -> Optional[int]:
-        """Return the row index at a click position, or None."""
-        for row in range(len(self.settings_keys)):
-            if self._settings_row_rect(row).collidepoint(mouse_x, mouse_y):
-                return row
-        return None
-
-    def _handle_settings_click(self, mouse_x: int, mouse_y: int) -> bool:
-        if self.SETTINGS_DONE_RECT.collidepoint(mouse_x, mouse_y):
-            return self._close_settings()
-        row = self._settings_row_for_click(mouse_x, mouse_y)
-        if row is not None:
-            self.settings_state = apply_row_click(
-                self.settings_state, self.settings_keys, row)
-            return True
-        return False
-
-    def _render_settings_screen(self) -> None:
-        """Render the exercise enable/disable settings screen."""
-        main_font = self.fonts.get('main', self.fonts.get('font'))
-        small_font = self.fonts.get('small', self.fonts.get('font'))
-
-        if main_font:
-            title = main_font.render("Settings: pick your exercises", True, (0, 0, 0))
-            self.screen.blit(title, (100, 20))
-
-        for row, key in enumerate(self.settings_keys):
-            rect = self._settings_row_rect(row)
-            pygame.draw.rect(self.screen, (240, 240, 240), rect)
-            pygame.draw.rect(self.screen, (200, 200, 200), rect, 1)
-            tick = "[✓]" if self.settings_state.get(key) else "[ ]"
-            label = SETTINGS_LABELS.get(key, key)
-            if small_font:
-                text = small_font.render(f"{tick}  {label}", True, (0, 0, 0))
-                self.screen.blit(text, (rect.x + 10, rect.y + 2))
-
-        self._draw_button("Done", self.SETTINGS_DONE_RECT.x, self.SETTINGS_DONE_RECT.y,
-                         self.SETTINGS_DONE_RECT.width, self.SETTINGS_DONE_RECT.height)
 
     def _handle_confirm(self) -> bool:
         """Handle a confirm (Space/Enter) Normalized Event."""

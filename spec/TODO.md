@@ -36,9 +36,10 @@ Russian MissingLetter exercise (after Task7 phases 3–5): sliding window of 5 c
 Russian Sentence Words exercise (Task10): short 4-5 word sentence, one word hidden, pick the correct word from 4 options (see spec/TASK10-RussianSentenceWords.md)
 
 Russian Reading batch (Task11, easiest first — see spec/TASK11-RussianReadingBatch.md):
-- Missing letter in a word: «к_чка», pick the missing letter from 4
+- Missing letter in a word: «к_шка», pick the missing letter from 4 options
 - True or false sentence: read «Корова гавкает», click Да / Нет
 - Sentence assembly: 4 shuffled word tiles, click them in the right order
+- Build word from syllables: shuffled syllable tiles («ко», «шка») → «кошка»
 
 UI settings (new idea, specced — see spec/TASK12-ExerciseSettings.md): configuration
 control — a settings screen/menu where the user can select from UI with ticks

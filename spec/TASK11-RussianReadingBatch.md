@@ -1,13 +1,13 @@
-# TASK 11: Russian Reading Exercises — Batch of Three
+# TASK 11: Russian Reading Exercises — Batch of Four
 
-Three sibling exercises at the TASK10 level: short Russian text, pick-from-4
-options, no typing, Russian-only UI. Each one is a plain `Exercise` subclass
-with its own JSON data file and validation test, following the TASK10
-architecture exactly (`QuestionItem` per content row, framework picker,
-no retries, health via `GameManager`).
+Four sibling exercises at the TASK10 level: short Russian text, pick-from-4
+options (except 11C/11D which use tile clicking), no typing, Russian-only
+UI. Each one is a plain `Exercise` subclass with its own JSON data file and
+validation test, following the TASK10 architecture exactly (`QuestionItem`
+per content row, framework picker, no retries, health via `GameManager`).
 
 Suggested implementation order: 11A (letter in word) → 11B (true/false) →
-11C (sentence assembly), easiest first.
+11C (sentence assembly) → 11D (syllables), easiest first.
 
 ---
 
@@ -151,14 +151,76 @@ filled, the answer is checked automatically:
 
 ---
 
-## Shared rules (all three)
+## 11D. Build the Word from Syllables (Собери слово из слогов)
+
+The word is split into **syllables**; the syllable tiles are shown shuffled
+and the kid clicks them in the right order to rebuild the word. Like 11C but
+at syllable level — reading + syllable structure in one.
+
+### Content rules
+
+- Every word is **4–7 Cyrillic letters** and splits into **2–3 syllables**
+  following standard Russian syllable division a grade-3 reader is taught
+  (open syllables preferred: ко-шка, мо-ло-ко; avoid ambiguous splits).
+- Tiles are exactly the syllables of the word — **no extra/distractor
+  tiles** (v1): the challenge is order and recognition, not elimination.
+- Syllable tiles are shown **shuffled**, never in the correct order.
+- Word must be a concrete kid-known noun, same vocabulary spirit as 11A.
+
+### Data file
+
+`data/exercises/russian_word_syllables/words.json`
+
+```json
+{
+  "words": [
+    {
+      "id": "y001",
+      "word": "кошка",
+      "syllables": ["ко", "шка"],
+      "shuffled": ["шка", "ко"]
+    }
+  ]
+}
+```
+
+- `word` — full word (source of truth).
+- `syllables` — canonical order; loader verifies joining them equals
+  `word` exactly.
+- `shuffled` — presentation order; loader verifies it is a permutation of
+  `syllables` and, for 2-syllable words, differs from canonical order
+  (there are only 2 arrangements, so "not equal" is meaningful).
+
+### Flow
+
+Prompt «Собери слово из слогов.», shuffled syllable tiles below, an empty
+answer line above. Same tile interaction as 11C: click a tile → it moves
+into the next slot; click a placed tile → it returns. When all slots are
+filled, the built word is checked automatically:
+- Correct → health up, success sound, show the full word large, "Next".
+- Wrong → health down, error sound, tiles return to shuffled state to try
+  again within the same word (same exception as 11C: only the final
+  completed build is scored; one wrong build counts as one wrong answer).
+
+### Difficulty notes
+
+- 2-syllable words only in the first review batch (10 words); 3-syllable
+  words come in a later batch.
+- No words where the syllables can be rearranged into another real word
+  (e.g. avoid pair-splittable coincidences); loader can't check this, so it
+  is a **parent review rule** for the 10-word batch.
+
+---
+
+## Shared rules (all of the above)
 
 - **Review batch first:** 10 content rows per exercise, reviewed by parent
   before expansion, exactly like TASK10 Phase 1 → Phase 2.
 - **Validation test per exercise:** `tests/test_russian_word_letters.py`,
-  `tests/test_russian_true_false.py`, `tests/test_russian_sentence_build.py`
-  — each validates the data-file rules (fail-fast) plus exercise logic,
-  mirroring `tests/test_russian_sentence_words.py`.
+  `tests/test_russian_true_false.py`, `tests/test_russian_sentence_build.py`,
+  `tests/test_russian_word_syllables.py` — each validates the data-file
+  rules (fail-fast) plus exercise logic, mirroring
+  `tests/test_russian_sentence_words.py`.
 - **Registration:** module in `exercises/`, import in `exercises/__init__.py`,
   instance added to the list in `learn_pygame_solid.py`.
 - **No audio, no images in v1** — pure text; TTS/pictures possible later.
@@ -169,4 +231,6 @@ filled, the answer is checked automatically:
 1. Phase 1: 11A implemented with 10 words → parent review.
 2. Phase 2: 11B implemented with 10 sentences → parent review.
 3. Phase 3: 11C implemented with 10 sentences → parent review.
-4. Phase 4: expand each data file toward ~100 rows in reviewable batches.
+4. Phase 4: 11D implemented with 10 two-syllable words → parent review.
+5. Phase 5: expand each data file toward ~100 rows in reviewable batches
+   (11D adds 3-syllable words only after the 2-syllable batch is approved).

@@ -16,7 +16,7 @@ import core.registry
 from core.registry import build, build_all, catalog_keys
 from exercises.number_line_exercise import NumberLineExercise
 from core.exercise_config import load, save
-from core.settings_ui import apply_row_click, enabled_keys, new_settings_state
+from core.settings_ui import Settings, _enabled, _new_state, _toggle
 
 
 class TestRegistry(unittest.TestCase):
@@ -97,43 +97,41 @@ class TestConfigFile(unittest.TestCase):
             self.assertEqual(data["enabled"], ["number_line", "russian_sentence_words"])
 
 
-class TestSettingsToggle(unittest.TestCase):
+class TestSettingsStateLogic(unittest.TestCase):
+    """Internal pure functions behind the Settings interface."""
+
     def test_new_state_defaults_all_enabled(self):
-        state = new_settings_state(catalog_keys())
+        state = _new_state(catalog_keys(), None)
         self.assertTrue(all(state.values()))
 
     def test_new_state_off_for_keys_absent_from_saved_config(self):
         # A saved config records its full enabled set, so a key missing
         # from it means the user turned it off.
-        keys = ["a", "b"]
-        state = new_settings_state(keys, saved_enabled={"a"})
+        state = _new_state(["a", "b"], {"a"})
         self.assertFalse(state["b"])
         self.assertTrue(state["a"])
 
-    def test_row_click_toggles_row(self):
-        keys = ["a", "b", "c"]
-        state = new_settings_state(keys)
-        updated = apply_row_click(state, keys, row=1)
+    def test_toggle_flips_row(self):
+        state = _new_state(["a", "b", "c"], None)
+        updated = _toggle(state, ["a", "b", "c"], row=1)
         self.assertFalse(updated["b"])
         self.assertTrue(updated["a"] and updated["c"])
         # Original state is not mutated
         self.assertTrue(state["b"])
 
-    def test_row_click_out_of_range_is_noop(self):
-        keys = ["a", "b"]
-        state = new_settings_state(keys)
-        self.assertEqual(apply_row_click(state, keys, row=5), state)
+    def test_toggle_out_of_range_is_noop(self):
+        state = _new_state(["a", "b"], None)
+        self.assertEqual(_toggle(state, ["a", "b"], row=5), state)
 
-    def test_enabled_keys_returns_only_ticked(self):
-        keys = ["a", "b", "c"]
-        state = new_settings_state(keys)
-        state = apply_row_click(state, keys, row=0)
-        state = apply_row_click(state, keys, row=2)
-        self.assertEqual(enabled_keys(state), {"b"})
+    def test_enabled_returns_only_ticked(self):
+        state = _new_state(["a", "b", "c"], None)
+        state = _toggle(state, ["a", "b", "c"], row=0)
+        state = _toggle(state, ["a", "b", "c"], row=2)
+        self.assertEqual(_enabled(state), {"b"})
 
 
-class TestSettingsScreenRender(unittest.TestCase):
-    """Headless smoke test: the settings screen renders and toggles."""
+class TestSettingsModule(unittest.TestCase):
+    """The Settings module's interface: open/handle/render/close."""
 
     def setUp(self):
         import pygame
@@ -141,71 +139,82 @@ class TestSettingsScreenRender(unittest.TestCase):
         self.screen = pygame.display.set_mode((800, 600))
         self.fonts = {'main': pygame.font.Font(None, 36),
                       'small': pygame.font.Font(None, 24)}
-        from core.game_manager import GameManager
-        self.gm = GameManager([], self.screen, self.fonts)
-        # Isolate from the real data/config.json
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.gm.config_path = os.path.join(self._tmp.name, "config.json")
+        self.config_path = os.path.join(self._tmp.name, "config.json")
 
-    def test_settings_screen_renders_without_crash(self):
-        self.gm.open_settings()
-        self.gm.render()  # must not raise
+    def _settings(self, on_change=None):
+        from core.settings_ui import Settings
+        return Settings(on_change=on_change, config_path=self.config_path)
+
+    def test_open_renders_without_crash(self):
+        settings = self._settings()
+        settings.open()
+        settings.render(self.screen, self.fonts)  # must not raise
 
     def test_click_on_row_toggles_that_exercise(self):
-        self.gm.open_settings()
-        keys = catalog_keys()
-        row = self.gm._settings_row_for_click(100, 100)
+        settings = self._settings()
+        settings.open()
+        row = settings._row_for_click(100, 100)
         self.assertIsNotNone(row)
-        self.gm.handle_input(("click", 100, 100))
-        self.assertFalse(self.gm.settings_state[keys[row]])
-        self.gm.render()  # must not raise after toggle
+        self.assertTrue(settings.handle(("click", 100, 100)))
+        self.assertFalse(settings.state[settings.keys[row]])
+        settings.render(self.screen, self.fonts)  # must not raise
 
     def test_done_saves_config_and_closes(self):
-        import tempfile
-        from core import exercise_config
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "config.json")
-            self.gm.config_path = path
-            self.gm.open_settings()
-            self.gm.handle_input(("click",) + self.gm._settings_done_click_pos())
-            self.assertFalse(self.gm.settings_open)
-            self.assertEqual(load(path), enabled_keys(self.gm.settings_state))
+        settings = self._settings()
+        settings.open()
+        rect = settings._row_rect(0)  # toggle one row so state differs from all-on
+        settings.handle(("click", rect.centerx, rect.centery))
+        settings.handle(("click", 695, 40))  # Done button center
+        self.assertFalse(settings.is_open)
+        self.assertEqual(load(self.config_path), settings.enabled_keys())
+
+    def test_close_invokes_on_change_with_enabled_keys(self):
+        seen = []
+        settings = self._settings(on_change=seen.append)
+        settings.open()
+        settings.handle(("confirm",))
+        self.assertEqual(seen, [settings.enabled_keys()])
 
     def test_real_pygame_click_toggles_row(self):
         # The game loop passes pygame events, not tuples: clicks must work
-        # through translate() as well.
+        # through GameManager.handle_input -> translate() as well.
         import pygame
-        self.gm.open_settings()
-        keys = catalog_keys()
-        row_rect = self.gm._settings_row_rect(3)
+        from core.game_manager import GameManager
+        gm = GameManager([], self.screen, self.fonts)
+        gm.config_path = self.config_path
+        gm.open_settings()
+        keys = gm.settings.keys
+        row_rect = gm.settings._row_rect(3)
         ev = pygame.event.Event(pygame.MOUSEBUTTONDOWN,
                                 pos=(row_rect.centerx, row_rect.centery))
-        self.gm.handle_input(ev)
-        self.assertFalse(self.gm.settings_state[keys[3]])
+        gm.handle_input(ev)
+        self.assertFalse(gm.settings.state[keys[3]])
 
-    def test_closing_with_all_off_keeps_settings_open_and_saves_empty(self):
-        import tempfile
-        self.gm.config_path = os.path.join(tempfile.mkdtemp(), "config.json")
-        self.gm.open_settings()
-        for i in range(len(catalog_keys())):
-            r = self.gm._settings_row_rect(i)
-            self.gm.handle_input(("click", r.centerx, r.centery))
-        self.gm.handle_input(("click",) + self.gm._settings_done_click_pos())
-        self.assertTrue(self.gm.settings_open)  # nothing to play: stays open
-        self.assertEqual(load(self.gm.config_path), set())
+    def test_closing_with_all_off_keeps_screen_open_and_saves_empty(self):
+        settings = self._settings()
+        settings.open()
+        for i in range(len(settings.keys)):
+            r = settings._row_rect(i)
+            settings.handle(("click", r.centerx, r.centery))
+        settings.handle(("click", 695, 40))  # Done
+        self.assertTrue(settings.is_open)  # nothing to play: stays open
+        self.assertEqual(load(self.config_path), set())
 
-    def test_closing_rebuilds_exercise_list_from_toggles(self):
-        import tempfile
-        self.gm.config_path = os.path.join(tempfile.mkdtemp(), "config.json")
-        self.gm.open_settings()
+    def test_manager_rebuilds_exercise_list_on_close(self):
+        # GameManager wires Settings.on_change to rebuild its exercise list.
+        from core.game_manager import GameManager
+        gm = GameManager([], self.screen, self.fonts)
+        gm.config_path = self.config_path
+        gm.open_settings()
         # Untick everything except russian_missing_letter, then Done
-        for i, key in enumerate(catalog_keys()):
+        for i, key in enumerate(gm.settings.keys):
             if key != "russian_missing_letter":
-                r = self.gm._settings_row_rect(i)
-                self.gm.handle_input(("click", r.centerx, r.centery))
-        self.gm.handle_input(("click",) + self.gm._settings_done_click_pos())
-        self.assertEqual([ex.get_type() for ex in self.gm.exercises],
+                r = gm.settings._row_rect(i)
+                gm.handle_input(("click", r.centerx, r.centery))
+        gm.handle_input(("click", 695, 40))  # Done
+        self.assertEqual([ex.get_type() for ex in gm.exercises],
                          ["russian_missing_letter"])
 
 
